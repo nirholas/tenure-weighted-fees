@@ -105,7 +105,7 @@ forge script script/Deploy.s.sol --rpc-url $RPC_URL
 forge script script/Deploy.s.sol --rpc-url $RPC_URL --broadcast --verify
 ```
 
-Needs `PRIVATE_KEY` in the environment and a funded deployer on the target chain. See [`docs/deploying.md`](docs/deploying.md).
+Needs `PRIVATE_KEY`, `TIER_HELD_FOR`, `TIER_MULTIPLIER_BPS` and `SKIM_BPS` in the environment (the tier schedule and skim are fixed at deployment; see `.env.example`) and a funded deployer on the target chain. See [`docs/deploying.md`](docs/deploying.md).
 
 ## Status
 

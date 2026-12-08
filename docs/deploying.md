@@ -18,6 +18,12 @@ This hook needs `0x1544` in those bits, from claiming:
 export PRIVATE_KEY=0x...
 export RPC_URL=https://mainnet.base.org
 
+# The pool's tier schedule and swap skim. They are constructor arguments and cannot change afterwards.
+# One entry per tier, ascending; the first must be 0 seconds at 10000 bps. Up to 6 tiers.
+export TIER_HELD_FOR=0,604800,2592000        # seconds a position must have been held
+export TIER_MULTIPLIER_BPS=10000,15000,20000 # 1.0x, 1.5x, 2.0x
+export SKIM_BPS=2000                         # hundredths of a bip: 0.2% of each swap; the ceiling is 100000
+
 # Dry run. Mines the salt, prints the address, sends nothing.
 forge script script/Deploy.s.sol --rpc-url $RPC_URL
 
