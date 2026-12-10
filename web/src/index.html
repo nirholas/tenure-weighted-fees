@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>TenureWeightedFees: Pays liquidity that stays more than liquidity that visits, by skimming a slice of every swap into a pot and sharing it out in proportion to how long each position has been in the pool</title>
-<meta name="description" content="Pays liquidity that stays more than liquidity that visits, by skimming a slice of every swap into a pot and sharing it out in proportion to how long each position has been in the pool.">
+<title>TenureWeightedFees: Uniswap v4 hook that pays liquidity for staying</title>
+<meta name="description" content="A Uniswap v4 hook that skims a slice of each swap into a pot shared by how long each liquidity position has stayed. Unaudited.">
 <link rel="canonical" href="https://tenure-weighted-fees.pages.dev/">
 <meta name="robots" content="index, follow, max-image-preview:large">
 <meta name="theme-color" content="#07080b">
@@ -12,20 +12,20 @@
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="TenureWeightedFees">
 <meta property="og:title" content="TenureWeightedFees">
-<meta property="og:description" content="Pays liquidity that stays more than liquidity that visits, by skimming a slice of every swap into a pot and sharing it out in proportion to how long each position has been in the pool.">
+<meta property="og:description" content="A Uniswap v4 hook that skims a slice of each swap into a pot shared by how long each liquidity position has stayed. Unaudited.">
 <meta property="og:url" content="https://tenure-weighted-fees.pages.dev/">
 <meta property="og:image" content="https://tenure-weighted-fees.pages.dev/og.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="TenureWeightedFees">
-<meta name="twitter:description" content="Pays liquidity that stays more than liquidity that visits, by skimming a slice of every swap into a pot and sharing it out in proportion to how long each position has been in the pool.">
+<meta name="twitter:description" content="A Uniswap v4 hook that skims a slice of each swap into a pot shared by how long each liquidity position has stayed. Unaudited.">
 <meta name="twitter:image" content="https://tenure-weighted-fees.pages.dev/og.png">
 
 <link rel="stylesheet" href="/assets/site.css">
 <link rel="alternate" type="text/plain" title="For language models" href="/llms.txt">
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js"}}</script>
-<script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareSourceCode","name":"TenureWeightedFees","description":"Pays liquidity that stays more than liquidity that visits, by skimming a slice of every swap into a pot and sharing it out in proportion to how long each position has been in the pool.","url":"https://tenure-weighted-fees.pages.dev","codeRepository":"https://github.com/nirholas/tenure-weighted-fees","programmingLanguage":"Solidity","runtimePlatform":"Ethereum Virtual Machine","license":"https://www.apache.org/licenses/LICENSE-2.0","keywords":"lp-economics, tenure, jit-defence, rewards, no-admin","isPartOf":{"@type":"WebSite","name":"HookForge","url":"https://hookforge.pages.dev"}}</script>
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareSourceCode","name":"TenureWeightedFees","description":"A Uniswap v4 hook that skims a slice of each swap into a pot shared by how long each liquidity position has stayed. Unaudited.","url":"https://tenure-weighted-fees.pages.dev","codeRepository":"https://github.com/nirholas/tenure-weighted-fees","programmingLanguage":"Solidity","runtimePlatform":"Ethereum Virtual Machine","license":"https://www.apache.org/licenses/LICENSE-2.0","keywords":"lp-economics, tenure, jit-defence, rewards, no-admin","isPartOf":{"@type":"WebSite","name":"HookForge","url":"https://hookforge.pages.dev"}}</script>
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
@@ -74,29 +74,31 @@
     <h2 id="how">How it works</h2>
       <p>A Uniswap pool pays for capital present at the moment of a swap and is indifferent to everything else. That is a defensible rule and it has a consequence: the most profitable way to provide liquidity is to not provide it. Wait until a large trade is visible, add liquidity in front of it, collect the fee, and remove.</p>
       <p>The position existed for two transactions, earned the same rate as capital that had been quoting for a month, and took none of the risk that month carried. Just-in-time provision is the sharpest version, and hooks exist that penalise it directly. But the penalty is treating a symptom: the pool's fee schedule genuinely does not distinguish a month of quoting from a moment of it, and every provider who does the useful thing is underpaid relative to one who does not.</p>
-      <p>This hook adds a second, parallel payment that does distinguish. It skims `skimBps` of every swap into a pot, and shares the pot by tenure-weighted stake: a position's share is its liquidity multiplied by a tenure multiplier that steps up as it stays. The ordinary Uniswap fee is untouched and still goes to whoever is in range, so nobody is taxed for arriving; the tenure pot is simply money a passer-through never accrues any claim on.</p>
+      <p>This hook adds a second, parallel payment that does distinguish. It skims <code>skimBps</code> of every swap into a pot, and shares the pot by tenure-weighted stake: a position's share is its liquidity multiplied by a tenure multiplier that steps up as it stays. The ordinary Uniswap fee is untouched and still goes to whoever is in range, so nobody is taxed for arriving; the tenure pot is simply money a passer-through never accrues any claim on.</p>
       <p>The multiplier steps at configured thresholds rather than growing continuously, and that is deliberate. A share that grows continuously cannot be tracked by a reward accumulator without either re-deriving every position on every swap or accepting drift. Discrete tiers change a position's share at known instants, which an accumulator handles exactly, so nobody is short-changed by an approximation.</p>
-      <p>A position's tier is applied when it is next touched, and {poke} lets anybody touch any position, so realising an upgrade never depends on the pool being busy. Rewards accrue in whichever currency each swap paid them in, so the pot holds both. Claims settle both sides.</p>
+      <p>A position's tier is applied when it is next touched, and <code>poke</code> lets anybody touch any position, so realising an upgrade never depends on the pool being busy. Rewards accrue in whichever currency each swap paid them in, so the pot holds both. Claims settle both sides.</p>
 
     <div class="callout callout--prior"><h3>Prior art</h3><p>Liquidity-mining schemes weight by liquidity and time, off-pool and funded by an emissions budget. LiquidityPenalty and the JIT-defence hooks punish short-lived positions. Curve's vote-escrow weights governance by lock length.</p>
       <p>Paying tenure out of the pool's own trading flow, alongside an untouched Uniswap fee, so that staying is rewarded without arriving being taxed, is the contribution here.</p></div>
-    <div class="callout callout--warn"><h3>Where it does not help</h3><p>Tenure is measured per position key, so a provider who removes and re-adds starts again, and one who tops up an existing position keeps their tier on the larger amount. That is the intended behaviour but it means the tier is a property of the position rather than of the provider, and a provider holding several positions accrues several independent tenures. The pot is also funded by a skim, so it is not free: swappers pay it, and a pool that sets `skimBps` too high will simply be routed around.</p></div>
+    <div class="callout callout--warn"><h3>Where it does not help</h3><p>Tenure is measured per position key, so a provider who removes and re-adds starts again, and one who tops up an existing position keeps their tier on the larger amount. That is the intended behaviour but it means the tier is a property of the position rather than of the provider, and a provider holding several positions accrues several independent tenures. The pot is also funded by a skim, so it is not free: swappers pay it, and a pool that sets <code>skimBps</code> too high will simply be routed around.</p></div>
 
     <h2 id="using">Using it</h2>
     <p>
-      Uniswap v4 removed <code>hookData</code> from <code>initialize</code>, so per-pool parameters arrive out of band.
-      Fix them for a pool key whose pool does not exist yet, then initialize. Nobody can change them afterwards,
-      including you.
+      The tier schedule and the skim are constructor arguments, so they are fixed per deployment. A tier is a number of
+      seconds a position must have been held and a multiplier in basis points (<code>10000</code> is 1.0x). There are at
+      most 6 tiers, the first is 0 seconds at 10000, and both fields must ascend. The skim is in hundredths of a bip,
+      with a ceiling of 100000 (10%). The hook serves one pool, bound when it is first initialized.
     </p>
-    <pre><code>poolManager.initialize(key, startingSqrtPriceX96);</code></pre>
-    
+    <pre><code>new TenureWeightedFeesHook{salt: salt}(poolManager, tiers, 2_000);   // 0.2% skim
+poolManager.initialize(key, startingSqrtPriceX96);
+hook.pending(positionKey);                                          // what a position could claim now
+hook.claim(tickLower, tickUpper, salt, recipient);                  // paid as real tokens, both currencies</code></pre>
 
     <h3>Parameters</h3>
-    <p>This hook takes no per-pool configuration.</p>
+    <p>Two constructor arguments: the tier schedule (<code>Tier[]</code> of <code>heldFor</code> seconds and <code>multiplierBps</code>) and <code>skimBps</code>.</p>
 
     <h3>From TypeScript</h3>
-    <pre><code>npm i @hookforge/sdk
-
+    <pre><code>// @hookforge/sdk is not on npm yet: build it from a clone of the HookForge repository
 import {getHook, hookAddress, poolKeyFor} from "@hookforge/sdk";
 
 const hook = getHook("tenure-weighted-fees");
