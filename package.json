@@ -2,7 +2,7 @@
   "name": "tenure-weighted-fees",
   "version": "1.0.0",
   "private": true,
-  "description": "Pays liquidity that stays more than liquidity that visits, by skimming a slice of every swap into a pot and sharing it out in proportion to how long each position has been in the pool.",
+  "description": "A Uniswap v4 hook (Solidity, Foundry) that skims a slice of each swap into a pot shared by liquidity weighted by how long each position has stayed. Unaudited.",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
@@ -16,11 +16,10 @@
     "defi",
     "amm",
     "solidity",
-    "lp-economics",
-    "tenure",
-    "jit-defence",
-    "rewards",
-    "no-admin"
+    "foundry",
+    "liquidity-provider",
+    "jit-liquidity",
+    "lp-rewards"
   ],
   "scripts": {
     "build": "node web/build.mjs",

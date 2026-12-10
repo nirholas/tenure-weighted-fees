@@ -1,12 +1,13 @@
 # tenure-weighted-fees
 
-> Pays liquidity that stays more than liquidity that visits, by skimming a slice of every swap into a pot and sharing it out in proportion to how long each position has been in the pool.
+> A Uniswap v4 hook (Solidity, Foundry) that skims a slice of each swap into a pot shared by liquidity weighted by how long each position has stayed. Unaudited.
 
 tenure-weighted-fees is an open-source repository by nirholas, part of the three.ws ecosystem.
 
 ## Docs
 
 - [README](https://github.com/nirholas/tenure-weighted-fees/blob/HEAD/README.md): install, usage and reference
+- [FAQ](https://github.com/nirholas/tenure-weighted-fees/blob/HEAD/README.md#faq)
 - [How it works](https://github.com/nirholas/tenure-weighted-fees/blob/HEAD/README.md#how-it-works)
 - [Prior art](https://github.com/nirholas/tenure-weighted-fees/blob/HEAD/README.md#prior-art)
 - [Where it does not help](https://github.com/nirholas/tenure-weighted-fees/blob/HEAD/README.md#where-it-does-not-help)

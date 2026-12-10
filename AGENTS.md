@@ -4,7 +4,7 @@ Operating notes for AI coding agents (Claude Code, Codex, Cursor, Copilot and ot
 
 ## What this repository is
 
-Pays liquidity that stays more than liquidity that visits, by skimming a slice of every swap into a pot and sharing it out in proportion to how long each position has been in the pool.
+A Uniswap v4 hook (Solidity, Foundry) that skims a slice of each swap into a pot shared by liquidity weighted by how long each position has stayed. Unaudited.
 
 - Homepage: https://tenure-weighted-fees.pages.dev
 - Source: https://github.com/nirholas/tenure-weighted-fees
@@ -13,31 +13,37 @@ Pays liquidity that stays more than liquidity that visits, by skimming a slice o
 
 ## Repository layout
 
-- `docs/`
-- `lib/`
-- `script/`
-- `src/`
-- `test/`
-- `web/`
-- `README.md`
-- `LICENSE`
-- `package.json`
-
-Tests live in `test/`. Add or update a test next to the code you change.
+- `src/hooks/TenureWeightedFeesHook.sol`: the hook. `src/base/`: `ForgeMetadata` (IHookMetadata) and `ForgePayout` (pays claims as real tokens).
+- `test/`: `TenureWeightedFeesHook.t.sol` (13 tests), `DeployScript.t.sol` (6 tests), `utils/ForgeTest.sol`.
+- `script/Deploy.s.sol`: mines the CREATE2 salt and deploys. Reads `TIER_HELD_FOR`, `TIER_MULTIPLIER_BPS`, `SKIM_BPS`, `PRIVATE_KEY` from the environment (see `.env.example`).
+- `web/`: the site source. `node web/build.mjs` writes `web/dist` (index, sitemap, robots, llms.txt, security.txt, `_headers`).
+- `docs/`: deploying and integrating notes. `hook.json`: the manifest `specURI()` points at.
+- `lib/`: git submodules (forge-std, v4-core, v4-periphery, openzeppelin-contracts, solmate, uniswap-hooks, prb-math). Clone with `--recurse-submodules`.
 
 ## Setup
 
 ```bash
-npm install
+git clone --recurse-submodules https://github.com/nirholas/tenure-weighted-fees
+cd tenure-weighted-fees
 ```
+
+No npm install is needed. Foundry is required for the contracts; Node is only used for `node web/build.mjs`.
 
 ## Commands
 
 | Task | Command |
 |---|---|
-| build | `npm run build` |
+| build contracts | `forge build` |
+| test (19 tests) | `forge test` |
+| build the site | `node web/build.mjs` |
 
-Run the test and lint commands above before you consider a change finished. If a command fails on code you did not touch, say so in your report instead of silently skipping it.
+Run `forge test` before you consider a change finished. If a command fails on code you did not touch, say so in your report instead of silently skipping it.
+
+## Hook rules
+
+- The hook's callbacks are fixed by the low 14 bits of its address (mask `0x1544`). Changing `getHookPermissions()` changes the salt that must be mined.
+- The tier schedule and `skimBps` are constructor arguments. The hook serves one pool (`WrongPool` otherwise).
+- It is unaudited. The hook holds the pot as ERC-6909 claims until providers claim, so do not describe it as holding no funds.
 
 ## Conventions
 

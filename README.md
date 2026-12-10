@@ -1,18 +1,26 @@
 # TenureWeightedFees
 
-<!-- three.ws:badges -->
-[![GitHub stars](https://img.shields.io/github/stars/nirholas/tenure-weighted-fees?style=flat&logo=github)](https://github.com/nirholas/tenure-weighted-fees/stargazers) [![License](https://img.shields.io/github/license/nirholas/tenure-weighted-fees?style=flat)](https://github.com/nirholas/tenure-weighted-fees/blob/HEAD/LICENSE) [![Last commit](https://img.shields.io/github/last-commit/nirholas/tenure-weighted-fees?style=flat)](https://github.com/nirholas/tenure-weighted-fees/commits) [![PRs welcome](https://img.shields.io/badge/PRs-welcome-brightgreen?style=flat)](https://github.com/nirholas/tenure-weighted-fees/pulls) [![AI agent friendly](https://img.shields.io/badge/AI%20agents-AGENTS.md%20%2B%20llms.txt-6d5dfc?style=flat)](https://github.com/nirholas/tenure-weighted-fees/blob/HEAD/AGENTS.md)
-<!-- /three.ws:badges -->
+# TenureWeightedFees
 
+TenureWeightedFees is a Uniswap v4 hook (Solidity, Foundry) that pays liquidity providers for staying: it skims a small slice of every swap into a pot and shares the pot by liquidity multiplied by a tenure multiplier that steps up the longer a position has been in the pool.
 
-**Pays liquidity that stays more than liquidity that visits, by skimming a slice of every swap into a pot and sharing it out in proportion to how long each position has been in the pool.**
-
-A production Uniswap v4 hook. It holds no funds and takes no fee for itself. No owner, no pause switch, no upgrade path.
+The ordinary Uniswap fee is untouched and still goes to whoever is in range, so arriving is not taxed. Just-in-time liquidity earns no extra, because a new position starts at the lowest tier. **Unaudited.**
 
 - **Site:** https://tenure-weighted-fees.pages.dev
 - **Catalogue:** https://hookforge.pages.dev
 - **Contract:** [`src/hooks/TenureWeightedFeesHook.sol`](src/hooks/TenureWeightedFeesHook.sol)
 - **Licence:** Apache-2.0
+
+## What it does
+
+| | |
+|---|---|
+| Callbacks | `afterInitialize`, `afterAddLiquidity`, `afterRemoveLiquidity`, `afterSwap`, `afterSwapReturnsDelta` (mask `0x1544`) |
+| Pool fee | Static. The pool's own LP fee is not changed. |
+| Skim | `skimBps`, in hundredths of a bip, taken from the unspecified currency of each swap. Ceiling 100000 (10%). |
+| Where the skim sits | In the hook, as ERC-6909 claims on the `PoolManager`, until providers claim it. The hook does hold the pot. |
+| Pools served | One. The first pool initialized with the hook is bound, and any other reverts `WrongPool`. |
+| Admin | No owner, no pause switch, no upgrade path. The tier schedule and `skimBps` are constructor arguments and cannot change. |
 
 ## How it works
 
@@ -24,7 +32,7 @@ This hook adds a second, parallel payment that does distinguish. It skims `skimB
 
 The multiplier steps at configured thresholds rather than growing continuously, and that is deliberate. A share that grows continuously cannot be tracked by a reward accumulator without either re-deriving every position on every swap or accepting drift. Discrete tiers change a position's share at known instants, which an accumulator handles exactly, so nobody is short-changed by an approximation.
 
-A position's tier is applied when it is next touched, and {poke} lets anybody touch any position, so realising an upgrade never depends on the pool being busy. Rewards accrue in whichever currency each swap paid them in, so the pot holds both. Claims settle both sides.
+A position's tier is applied when it is next touched, and `poke` lets anybody touch any position, so realising an upgrade never depends on the pool being busy. Rewards accrue in whichever currency each swap paid them in, so the pot holds both. Claims settle both sides.
 
 ## Prior art
 
@@ -36,18 +44,38 @@ Tenure is measured per position key, so a provider who removes and re-adds start
 
 ## Using it
 
-Uniswap v4 removed `hookData` from `initialize`, so per-pool parameters arrive out of band. Fix them for a pool key whose pool does not exist yet, then initialize. Nobody can change them afterwards, including you.
+The tier schedule and the skim are constructor arguments, so they are fixed per deployment. A tier is `{heldFor, multiplierBps}`: seconds a position must have been held, and its multiplier in basis points (`10000` is 1.0x). At most 6 tiers. The first must be `0` seconds at `10000`, and both fields must strictly ascend, or the constructor reverts `InvalidTiers`.
 
 ```solidity
-// This hook needs no configuration.
+TenureWeightedFeesHook.Tier[] memory tiers = new TenureWeightedFeesHook.Tier[](3);
+tiers[0] = TenureWeightedFeesHook.Tier({heldFor: 0, multiplierBps: 10_000});         // 1.0x on day 0
+tiers[1] = TenureWeightedFeesHook.Tier({heldFor: 7 days, multiplierBps: 15_000});    // 1.5x after 7 days
+tiers[2] = TenureWeightedFeesHook.Tier({heldFor: 30 days, multiplierBps: 20_000});   // 2.0x after 30 days
 
-poolManager.initialize(key, startingSqrtPriceX96);
+// Deploy at a CREATE2 address whose low bits are 0x1544 (script/Deploy.s.sol mines the salt).
+TenureWeightedFeesHook hook = new TenureWeightedFeesHook{salt: salt}(poolManager, tiers, 2_000); // 0.2% skim
+
+PoolKey memory key = PoolKey(currency0, currency1, 3000, 60, IHooks(address(hook)));
+poolManager.initialize(key, startingSqrtPriceX96);   // binds this pool to the hook
 ```
 
+Then, for any position:
+
+```solidity
+bytes32 id = hook.positionKey(owner, tickLower, tickUpper, salt);
+(uint256 owed0, uint256 owed1) = hook.pending(id);   // what it could claim now
+hook.poke(id);                                       // anyone may apply its current tier
+hook.claim(tickLower, tickUpper, salt, recipient);   // owner of the key takes both currencies as real tokens
+```
+
+`owner` in the position key is the address that called `modifyLiquidity` on the `PoolManager`, which is the `sender` the hook sees. `claim` derives the key from `msg.sender`, so it must be called from that same address. A position opened through a router or position manager that cannot call `claim` cannot be claimed.
 
 ### Parameters
 
-This hook takes no per-pool configuration.
+| Constructor argument | Meaning | Limits |
+|---|---|---|
+| `tiers_` | Tier schedule: `heldFor` seconds and `multiplierBps` | 1 to 6 entries; first is `(0, 10000)`; strictly ascending in both fields |
+| `_skimBps` | Share of each swap sent to the pot, in hundredths of a bip (`2000` is 0.2%) | At most `100000` (10%), else `SkimTooLarge` |
 
 ## What it reverts with
 
@@ -93,7 +121,7 @@ forge build
 forge test
 ```
 
-Foundry 1.7 or newer, Solidity 0.8.26, EVM version `cancun` (Uniswap v4 requires transient storage).
+Solidity 0.8.26, EVM version `cancun` (Uniswap v4 requires transient storage). Tested with Foundry 1.10.1.
 
 ## Deploy
 
@@ -109,34 +137,50 @@ Needs `PRIVATE_KEY`, `TIER_HELD_FOR`, `TIER_MULTIPLIER_BPS` and `SKIM_BPS` in th
 
 ## Status
 
-**Unaudited.** Built to an audited shape, on OpenZeppelin's audited hook bases, and tested against a real `PoolManager`. No third party has reviewed it. Read "where it does not help" above before putting money behind it.
+**Unaudited.** Built on OpenZeppelin's `uniswap-hooks` base contracts and tested against a real `PoolManager` with 13 hook tests and 6 deploy-script tests. No third party has reviewed it. Read "where it does not help" above before putting money behind it.
 
 Not affiliated with Uniswap Labs.
 
-## Star History
+## FAQ
 
-[![Star History Chart](https://api.star-history.com/svg?repos=nirholas/tenure-weighted-fees&type=Date)](https://www.star-history.com/#nirholas/tenure-weighted-fees&Date)
+### What does TenureWeightedFees do?
+
+It adds a second payment alongside the normal Uniswap fee. Each swap sends `skimBps` of its unspecified currency into a pot held by the hook. The pot is shared by position, weighted by `liquidity x tier multiplier / 10000`, and the multiplier steps up as the position stays. Providers who stay longer earn a larger share of every later swap's skim.
+
+### Does it tax liquidity providers or traders more than a normal pool?
+
+Traders pay the skim on each swap, up to a 10% ceiling set at deployment (the example uses 0.2%), on top of the pool's fee. Providers are not charged to arrive. If no position holds any shares when a swap happens, no skim is taken at all.
+
+### How is tenure measured, and what resets it?
+
+From the block timestamp when a position was first opened. Adding liquidity to an existing position keeps its tenure. Removing all of its liquidity resets it to zero. A tier is applied when the position is next touched, and `poke(positionKey)` lets anyone touch any position, so a tier upgrade does not wait for the owner.
+
+### Does it stop just-in-time liquidity?
+
+It does not block it or penalise it. A new position starts at the first tier (1.0x), so liquidity that appears for one swap and leaves earns only the unweighted share for the moment it was there, while long-held positions earn up to the top tier's multiplier on every swap.
+
+### Does the hook hold funds?
+
+Yes. The skim is held by the hook as ERC-6909 claims on the `PoolManager` until a provider calls `claim`, which pays both currencies as real tokens. There is no owner, so nobody can sweep it: `handleHookFees` is a no-op.
+
+### Can one deployment serve several pools?
+
+No. It binds the first pool initialized with it, and every other pool reverts `WrongPool`. Deploy one hook per pool.
+
+### Is it audited?
+
+No. Nobody outside this repository has reviewed it. Read the contract, `Where it does not help` above, and the tests in `test/TenureWeightedFeesHook.t.sol` before putting liquidity behind it.
+
+### How do I deploy it and run the tests?
+
+`forge test` runs the suite (19 tests passed with Foundry 1.10.1 on 2026-12-10). To deploy, set `PRIVATE_KEY`, `RPC_URL`, `TIER_HELD_FOR`, `TIER_MULTIPLIER_BPS` and `SKIM_BPS` and run `forge script script/Deploy.s.sol --rpc-url $RPC_URL --broadcast`. The script mines the CREATE2 salt for the `0x1544` address bits.
 
 <!-- three.ws:growth -->
-## Support the project
-
-If tenure-weighted-fees saves you time, **[star it on GitHub](https://github.com/nirholas/tenure-weighted-fees)**. Stars are how other developers and AI agents find the repositories worth trusting, and they cost you one click.
-
-Know someone who would use it? [Post on X](https://twitter.com/intent/tweet?text=tenure-weighted-fees%3A%20Pays%20liquidity%20that%20stays%20more%20than%20liquidity%20that%20visits%2C%20by%20skimming%20a%20slice%20of%20every%20swap%20into%20a&url=https%3A%2F%2Fgithub.com%2Fnirholas%2Ftenure-weighted-fees) · [Share on Bluesky](https://bsky.app/intent/compose?text=tenure-weighted-fees%3A%20Pays%20liquidity%20that%20stays%20more%20than%20liquidity%20that%20visits%2C%20by%20skimming%20a%20slice%20of%20every%20swap%20into%20a%20https%3A%2F%2Fgithub.com%2Fnirholas%2Ftenure-weighted-fees) · [Share on LinkedIn](https://www.linkedin.com/sharing/share-offsite/?url=https%3A%2F%2Fgithub.com%2Fnirholas%2Ftenure-weighted-fees) · [Submit to Hacker News](https://news.ycombinator.com/submitlink?u=https%3A%2F%2Fgithub.com%2Fnirholas%2Ftenure-weighted-fees&t=tenure-weighted-fees%3A%20Pays%20liquidity%20that%20stays%20more%20than%20liquidity%20that%20visits%2C%20by%20skimming%20a%20slice%20of%20every%20swap%20into%20a) · [Share on Reddit](https://www.reddit.com/submit?url=https%3A%2F%2Fgithub.com%2Fnirholas%2Ftenure-weighted-fees&title=tenure-weighted-fees%3A%20Pays%20liquidity%20that%20stays%20more%20than%20liquidity%20that%20visits%2C%20by%20skimming%20a%20slice%20of%20every%20swap%20into%20a)
-
-## Built for AI agents too
-
-Coding agents and LLM tooling can read this repo directly: [AGENTS.md](./AGENTS.md), [llms.txt](./llms.txt), [llms-full.txt](./llms-full.txt). Point an agent at `https://github.com/nirholas/tenure-weighted-fees` and it has the context it needs.
-
 ## More from the same author
 
 - [All repositories by nirholas](https://github.com/nirholas/nirholas#readme): the full catalog, grouped by topic
 - [three.ws](https://three.ws): the platform for 3D AI agents with Solana wallets, a skill marketplace and x402 payments
 - Questions or ideas: [open an issue](https://github.com/nirholas/tenure-weighted-fees/issues) or [start a discussion](https://github.com/nirholas/tenure-weighted-fees/discussions)
-
-## Contributors
-
-[![Contributors](https://contrib.rocks/image?repo=nirholas/tenure-weighted-fees)](https://github.com/nirholas/tenure-weighted-fees/graphs/contributors)
 
 <!-- /three.ws:growth -->
 
